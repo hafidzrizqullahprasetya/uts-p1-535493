@@ -1,0 +1,326 @@
+openapi: 3.0.3
+info:
+  title: Aset Lab TRPL - API Peminjaman Aset
+  version: 1.0.0
+  description: Spesifikasi endpoint pencatatan peminjaman dan pengembalian aset laboratorium TRPL DTEDI SV UGM.
+servers:
+  - url: http://localhost:8080/api
+    description: Melalui proxy Nginx frontend
+  - url: http://localhost:8001/api
+    description: Langsung ke backend FrankenPHP
+
+security:
+  - bearerAuth: []
+
+paths:
+  /asset-loans:
+    get:
+      summary: Ambil daftar catatan peminjaman aset
+      description: Mengembalikan seluruh catatan peminjaman, diurutkan dari pinjaman aktif terbaru lalu riwayat pengembalian. Mendukung filter query status.
+      parameters:
+        - in: query
+          name: status
+          required: false
+          schema:
+            type: string
+            enum: [active, returned]
+          description: Saring pinjaman yang masih aktif (active) atau sudah kembali (returned).
+      responses:
+        '200':
+          description: Daftar peminjaman berhasil diambil
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message:
+                    type: string
+                    example: Daftar peminjaman berhasil diambil
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AssetLoan'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+    post:
+      summary: Catat peminjaman aset baru
+      description: Mencatat peminjaman aset yang berstatus tersedia dan mengubah status aset menjadi dipinjam.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAssetLoanRequest'
+      responses:
+        '201':
+          description: Peminjaman aset berhasil dicatat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message:
+                    type: string
+                    example: Peminjaman aset berhasil dicatat
+                  data:
+                    $ref: '#/components/schemas/AssetLoan'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /asset-loans/{id}:
+    get:
+      summary: Ambil detail satu catatan peminjaman
+      parameters:
+        - $ref: '#/components/parameters/LoanId'
+      responses:
+        '200':
+          description: Detail peminjaman berhasil diambil
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message:
+                    type: string
+                    example: Detail peminjaman berhasil diambil
+                  data:
+                    $ref: '#/components/schemas/AssetLoan'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /asset-loans/{id}/return:
+    post:
+      summary: Catat pengembalian aset yang dipinjam
+      description: Mengisi returned_at pada peminjaman aktif dan mengembalikan status aset menjadi tersedia.
+      parameters:
+        - $ref: '#/components/parameters/LoanId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReturnAssetLoanRequest'
+      responses:
+        '200':
+          description: Pengembalian aset berhasil dicatat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message:
+                    type: string
+                    example: Pengembalian aset berhasil dicatat
+                  data:
+                    $ref: '#/components/schemas/AssetLoan'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: SanctumToken
+
+  parameters:
+    LoanId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: integer
+        format: int64
+      description: ID catatan peminjaman
+
+  schemas:
+    AssetSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Workstation Lenovo ThinkStation P360
+        code:
+          type: string
+          example: AST-LAB-001
+        category:
+          type: string
+          example: Komputer & Server
+        status:
+          type: string
+          enum: [tersedia, dipinjam, rusak, perawatan]
+          example: dipinjam
+        price:
+          type: number
+          format: float
+          example: 24500000
+        location:
+          type: string
+          nullable: true
+          example: HU.108 Laboratorium RPL 1
+
+    RecorderSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Administrator Lab TRPL
+
+    AssetLoan:
+      type: object
+      required:
+        - id
+        - asset_id
+        - recorded_by_user_id
+        - borrower_name
+        - borrower_nim
+        - purpose
+        - borrowed_at
+        - due_at
+        - returned_at
+      properties:
+        id:
+          type: integer
+          example: 1
+        asset_id:
+          type: integer
+          example: 1
+        recorded_by_user_id:
+          type: integer
+          example: 1
+        borrower_name:
+          type: string
+          example: Budi Santoso
+        borrower_nim:
+          type: string
+          example: 23/512345/SV/22100
+        purpose:
+          type: string
+          example: Praktikum Jaringan Komputer
+        borrowed_at:
+          type: string
+          format: date-time
+          example: '2026-11-29T12:00:00+00:00'
+        due_at:
+          type: string
+          format: date-time
+          example: '2026-12-01T17:00:00+00:00'
+        returned_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        return_note:
+          type: string
+          nullable: true
+          example: Kondisi lengkap dan normal
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        asset:
+          $ref: '#/components/schemas/AssetSummary'
+        recorded_by:
+          $ref: '#/components/schemas/RecorderSummary'
+
+    CreateAssetLoanRequest:
+      type: object
+      required: [asset_id, borrower_name, borrower_nim, purpose, due_at]
+      properties:
+        asset_id:
+          type: integer
+          example: 1
+        borrower_name:
+          type: string
+          maxLength: 120
+          example: Budi Santoso
+        borrower_nim:
+          type: string
+          maxLength: 30
+          example: 23/512345/SV/22100
+        purpose:
+          type: string
+          maxLength: 255
+          example: Praktikum Jaringan Komputer
+        due_at:
+          type: string
+          format: date-time
+          example: '2026-12-01T17:00:00Z'
+
+    ReturnAssetLoanRequest:
+      type: object
+      properties:
+        return_note:
+          type: string
+          maxLength: 255
+          nullable: true
+          example: Kondisi lengkap dan normal
+
+    ErrorValidation:
+      type: object
+      required: [message, errors]
+      properties:
+        message:
+          type: string
+          example: Validasi gagal
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          example:
+            borrower_nim:
+              - Peminjam sudah mencapai batas maksimal 2 peminjaman aktif.
+
+    ErrorSimple:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+
+  responses:
+    Unauthenticated:
+      description: Token Sanctum tidak ada atau tidak sah
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorSimple'
+          example:
+            message: Unauthenticated.
+    NotFound:
+      description: Catatan peminjaman tidak ditemukan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorSimple'
+          example:
+            message: Catatan peminjaman tidak ditemukan.
+    ValidationError:
+      description: Input tidak valid atau melanggar aturan bisnis peminjaman
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorValidation'
