@@ -192,12 +192,129 @@
                 <span :class="['pill', `pill-${asset.status}`]">{{ statusLabel(asset.status) }}</span>
               </td>
               <td class="cell-actions">
+                <button
+                  v-if="asset.status === 'tersedia'"
+                  @click="openBorrowModal(asset)"
+                  class="btn btn-text action-accent"
+                  :aria-label="`Pinjam ${asset.code}`"
+                >
+                  Pinjam
+                </button>
+                <button
+                  v-else-if="activeLoanForAsset(asset.id)"
+                  @click="openReturnModal(activeLoanForAsset(asset.id))"
+                  class="btn btn-text action-accent"
+                  :aria-label="`Kembalikan ${asset.code}`"
+                >
+                  Kembalikan
+                </button>
                 <button @click="openEditModal(asset)" class="btn btn-text" :aria-label="`Ubah ${asset.code}`">
                   Ubah
                 </button>
                 <button @click="handleDelete(asset)" class="btn btn-text danger" :aria-label="`Hapus ${asset.code}`">
                   Hapus
                 </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="list loans-section" aria-labelledby="loans-title">
+        <div class="section-head">
+          <div>
+            <h2 id="loans-title">Catatan peminjaman</h2>
+            <p class="section-sub">{{ loanSummaryText }}</p>
+          </div>
+          <button
+            @click="openBorrowModal(null)"
+            class="btn btn-secondary"
+            :disabled="availableAssets.length === 0"
+          >
+            Catat peminjaman
+          </button>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Saring status peminjaman">
+          <button
+            v-for="tab in loanTabs"
+            :key="tab.value"
+            role="tab"
+            :aria-selected="loanFilter === tab.value"
+            :class="['tab', { active: loanFilter === tab.value }]"
+            @click="loanFilter = tab.value"
+          >
+            {{ tab.label }} <span class="num tab-count">{{ tab.count }}</span>
+          </button>
+        </div>
+
+        <p v-if="isLoadingLoans" class="state">Memuat catatan peminjaman dari server...</p>
+
+        <div v-else-if="loansError" class="state state-error" role="alert">
+          <p>Data peminjaman tidak bisa dimuat dari server.</p>
+          <button @click="fetchLoans" class="btn btn-secondary">Coba lagi</button>
+        </div>
+
+        <div v-else-if="loans.length === 0" class="state">
+          <p>Belum ada catatan peminjaman alat.</p>
+          <button
+            v-if="availableAssets.length > 0"
+            @click="openBorrowModal(null)"
+            class="btn btn-secondary"
+          >
+            Catat peminjaman pertama
+          </button>
+        </div>
+
+        <div v-else-if="filteredLoans.length === 0" class="state">
+          <p>Tidak ada catatan peminjaman pada tab ini.</p>
+          <button @click="loanFilter = ''" class="btn btn-secondary">Tampilkan semua</button>
+        </div>
+
+        <table v-else class="asset-table loan-table">
+          <thead>
+            <tr>
+              <th scope="col">Aset</th>
+              <th scope="col">Peminjam</th>
+              <th scope="col">Keperluan</th>
+              <th scope="col">Jadwal</th>
+              <th scope="col">Status</th>
+              <th scope="col"><span class="visually-hidden">Aksi</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="loan in filteredLoans" :key="loan.id">
+              <td class="cell-loan-asset">
+                <span class="mono loan-code">{{ loan.asset?.code || `#${loan.asset_id}` }}</span>
+                <span class="loan-asset-name">{{ loan.asset?.name || 'Aset dihapus' }}</span>
+              </td>
+              <td class="cell-borrower">
+                <span class="name">{{ loan.borrower_name }}</span>
+                <span class="category mono">{{ loan.borrower_nim }}</span>
+              </td>
+              <td class="cell-purpose">
+                <span>{{ loan.purpose }}</span>
+                <span v-if="loan.return_note" class="return-note">Catatan: {{ loan.return_note }}</span>
+              </td>
+              <td class="cell-dates num">
+                <span>Pinjam: {{ formatDateTime(loan.borrowed_at) }}</span>
+                <span class="due-text">Tempo: {{ formatDateTime(loan.due_at) }}</span>
+              </td>
+              <td class="cell-status">
+                <span :class="['pill', loan.returned_at ? 'pill-tersedia' : 'pill-dipinjam']">
+                  {{ loan.returned_at ? 'Dikembalikan' : 'Aktif' }}
+                </span>
+              </td>
+              <td class="cell-actions">
+                <button
+                  v-if="!loan.returned_at"
+                  @click="openReturnModal(loan)"
+                  class="btn btn-text action-accent"
+                  :aria-label="`Kembalikan ${loan.asset?.code || loan.id}`"
+                >
+                  Kembalikan
+                </button>
+                <span v-else class="returned-at num">{{ formatDateTime(loan.returned_at) }}</span>
               </td>
             </tr>
           </tbody>
@@ -259,6 +376,124 @@
         </form>
       </div>
     </div>
+
+    <div v-if="showBorrowModal" class="backdrop" @click.self="closeBorrowModal">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="borrow-dialog-title">
+        <div class="dialog-head">
+          <h2 id="borrow-dialog-title">Catat peminjaman aset</h2>
+          <button @click="closeBorrowModal" class="btn btn-text" aria-label="Tutup">Tutup</button>
+        </div>
+
+        <form @submit.prevent="submitBorrow" class="dialog-body" novalidate>
+          <p v-if="borrowErrors.general" class="notice notice-error" role="alert">{{ borrowErrors.general }}</p>
+
+          <p class="rule-note">{{ borrowRuleHint }}</p>
+
+          <div class="form-grid">
+            <div class="field field-full">
+              <label for="b-asset">Aset yang dipinjam</label>
+              <select id="b-asset" v-model.number="borrowForm.asset_id" required>
+                <option value="" disabled>Pilih aset berstatus tersedia</option>
+                <option v-for="asset in availableAssets" :key="asset.id" :value="asset.id">
+                  {{ asset.code }} - {{ asset.name }} ({{ formatRupiah(asset.price) }})
+                </option>
+              </select>
+              <span v-if="borrowErrors.asset_id" class="field-error">{{ borrowErrors.asset_id[0] }}</span>
+            </div>
+
+            <div class="field">
+              <label for="b-name">Nama peminjam</label>
+              <input
+                id="b-name"
+                ref="borrowFirstField"
+                v-model="borrowForm.borrower_name"
+                type="text"
+                placeholder="Nama lengkap peminjam"
+                required
+              />
+              <span v-if="borrowErrors.borrower_name" class="field-error">{{ borrowErrors.borrower_name[0] }}</span>
+            </div>
+
+            <div class="field">
+              <label for="b-nim">NIM atau NIP</label>
+              <input
+                id="b-nim"
+                v-model="borrowForm.borrower_nim"
+                type="text"
+                class="mono"
+                placeholder="23/512345/SV/22100"
+                required
+              />
+              <span v-if="borrowErrors.borrower_nim" class="field-error">{{ borrowErrors.borrower_nim[0] }}</span>
+            </div>
+
+            <div class="field field-full">
+              <label for="b-purpose">Keperluan peminjaman</label>
+              <input
+                id="b-purpose"
+                v-model="borrowForm.purpose"
+                type="text"
+                placeholder="Praktikum Jaringan Komputer"
+                required
+              />
+              <span v-if="borrowErrors.purpose" class="field-error">{{ borrowErrors.purpose[0] }}</span>
+            </div>
+
+            <div class="field field-full">
+              <label for="b-due">Rencana waktu pengembalian</label>
+              <input id="b-due" v-model="borrowForm.due_at" type="datetime-local" required />
+              <span v-if="borrowErrors.due_at" class="field-error">{{ borrowErrors.due_at[0] }}</span>
+            </div>
+          </div>
+
+          <div class="dialog-foot">
+            <button type="button" @click="closeBorrowModal" class="btn btn-secondary">Batal</button>
+            <button type="submit" class="btn btn-primary" :disabled="isSubmittingLoan">
+              {{ isSubmittingLoan ? 'Menyimpan...' : 'Simpan peminjaman' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div v-if="showReturnModal" class="backdrop" @click.self="closeReturnModal">
+      <div class="dialog dialog-compact" role="dialog" aria-modal="true" aria-labelledby="return-dialog-title">
+        <div class="dialog-head">
+          <h2 id="return-dialog-title">Catat pengembalian aset</h2>
+          <button @click="closeReturnModal" class="btn btn-text" aria-label="Tutup">Tutup</button>
+        </div>
+
+        <form @submit.prevent="submitReturn" class="dialog-body" novalidate>
+          <p v-if="returnErrors.general" class="notice notice-error" role="alert">{{ returnErrors.general }}</p>
+          <p v-if="returnErrors.loan" class="notice notice-error" role="alert">{{ returnErrors.loan[0] }}</p>
+
+          <div v-if="returningLoan" class="return-summary">
+            <p class="mono">{{ returningLoan.asset?.code }} - {{ returningLoan.asset?.name }}</p>
+            <p class="return-meta">Peminjam: {{ returningLoan.borrower_name }} ({{ returningLoan.borrower_nim }})</p>
+            <p class="return-meta">Jatuh tempo: {{ formatDateTime(returningLoan.due_at) }}</p>
+          </div>
+
+          <div class="field">
+            <label for="r-note">Catatan kondisi alat <span class="optional">(opsional)</span></label>
+            <input
+              id="r-note"
+              ref="returnFirstField"
+              v-model="returnNote"
+              type="text"
+              placeholder="Kondisi lengkap dan normal"
+            />
+            <span v-if="returnErrors.return_note" class="field-error">{{ returnErrors.return_note[0] }}</span>
+          </div>
+
+          <div class="dialog-foot">
+            <button type="button" @click="closeReturnModal" class="btn btn-secondary">Batal</button>
+            <button type="submit" class="btn btn-primary" :disabled="isSubmittingLoan">
+              {{ isSubmittingLoan ? 'Memproses...' : 'Konfirmasi kembali' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -290,6 +525,30 @@ const isLoading = ref(false);
 const loadError = ref(false);
 const searchQuery = ref('');
 const statusFilter = ref('');
+
+const loans = ref([]);
+const isLoadingLoans = ref(false);
+const loansError = ref(false);
+const loanFilter = ref('');
+const isSubmittingLoan = ref(false);
+
+const showBorrowModal = ref(false);
+const borrowErrors = ref({});
+const borrowFirstField = ref(null);
+
+const borrowForm = reactive({
+  asset_id: '',
+  borrower_name: '',
+  borrower_nim: '',
+  purpose: '',
+  due_at: '',
+});
+
+const showReturnModal = ref(false);
+const returningLoan = ref(null);
+const returnNote = ref('');
+const returnErrors = ref({});
+const returnFirstField = ref(null);
 
 const notification = reactive({
   message: '',
@@ -400,6 +659,64 @@ const formatRupiah = (val) => {
   }).format(val || 0);
 };
 
+const formatDateTime = (value) => {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+};
+
+const defaultDueAtInput = (days = 2) => {
+  const target = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
+};
+
+const availableAssets = computed(() => assets.value.filter((item) => item.status === 'tersedia'));
+
+const activeLoanForAsset = (assetId) => {
+  return loans.value.find((loan) => loan.asset_id === assetId && !loan.returned_at) || null;
+};
+
+const activeLoansCount = computed(() => loans.value.filter((loan) => !loan.returned_at).length);
+const returnedLoansCount = computed(() => loans.value.filter((loan) => Boolean(loan.returned_at)).length);
+
+const loanTabs = computed(() => [
+  { value: '', label: 'Semua', count: loans.value.length },
+  { value: 'active', label: 'Aktif', count: activeLoansCount.value },
+  { value: 'returned', label: 'Dikembalikan', count: returnedLoansCount.value },
+]);
+
+const filteredLoans = computed(() => {
+  if (loanFilter.value === 'active') return loans.value.filter((loan) => !loan.returned_at);
+  if (loanFilter.value === 'returned') return loans.value.filter((loan) => Boolean(loan.returned_at));
+  return loans.value;
+});
+
+const loanSummaryText = computed(() => {
+  if (isLoadingLoans.value && loans.value.length === 0) return 'Memuat catatan peminjaman...';
+  if (loans.value.length === 0) return 'Belum ada peminjaman tercatat.';
+  return `${activeLoansCount.value} peminjaman aktif, ${returnedLoansCount.value} sudah kembali.`;
+});
+
+const selectedBorrowAsset = computed(() => {
+  return assets.value.find((item) => item.id === Number(borrowForm.asset_id)) || null;
+});
+
+const borrowRuleHint = computed(() => {
+  const asset = selectedBorrowAsset.value;
+  if (asset && Number(asset.price) >= 20000000) {
+    return 'Aset bernilai minimal Rp 20.000.000: durasi pinjam maksimal 3 hari. Maksimal 2 peminjaman aktif per NIM.';
+  }
+  return 'Durasi pinjam maksimal 14 hari (3 hari untuk aset minimal Rp 20.000.000). Maksimal 2 peminjaman aktif per NIM.';
+});
+
 const handleLogin = async () => {
   isSubmitting.value = true;
   loginError.value = '';
@@ -413,7 +730,7 @@ const handleLogin = async () => {
 
     currentUser.value = user;
     isAuthenticated.value = true;
-    await fetchAssets();
+    await Promise.all([fetchAssets(), fetchLoans()]);
   } catch (err) {
     if (err.response && err.response.status === 401) {
       loginError.value = 'Email atau kata sandi salah.';
@@ -438,6 +755,7 @@ const handleLogout = async () => {
     isAuthenticated.value = false;
     currentUser.value = null;
     assets.value = [];
+    loans.value = [];
   }
 };
 
@@ -451,6 +769,19 @@ const fetchAssets = async () => {
     loadError.value = true;
   } finally {
     isLoading.value = false;
+  }
+};
+
+const fetchLoans = async () => {
+  isLoadingLoans.value = true;
+  loansError.value = false;
+  try {
+    const res = await apiClient.get('/asset-loans');
+    loans.value = res.data.data;
+  } catch (err) {
+    loansError.value = true;
+  } finally {
+    isLoadingLoans.value = false;
   }
 };
 
@@ -520,14 +851,122 @@ const handleDelete = async (asset) => {
   try {
     await apiClient.delete(`/assets/${asset.id}`);
     assets.value = assets.value.filter((a) => a.id !== asset.id);
+    loans.value = loans.value.filter((l) => l.asset_id !== asset.id);
     showNotification(`${asset.code} dihapus dari inventaris.`, 'success');
   } catch (err) {
     showNotification(`${asset.code} gagal dihapus. Coba lagi.`, 'error');
   }
 };
 
+const resetBorrowForm = () => {
+  borrowForm.asset_id = '';
+  borrowForm.borrower_name = '';
+  borrowForm.borrower_nim = '';
+  borrowForm.purpose = '';
+  borrowForm.due_at = defaultDueAtInput(2);
+  borrowErrors.value = {};
+};
+
+const openBorrowModal = async (asset = null) => {
+  resetBorrowForm();
+  const target = asset || availableAssets.value[0] || null;
+  borrowForm.asset_id = target ? target.id : '';
+  showBorrowModal.value = true;
+  await nextTick();
+  borrowFirstField.value?.focus();
+};
+
+const closeBorrowModal = () => {
+  showBorrowModal.value = false;
+  resetBorrowForm();
+};
+
+const submitBorrow = async () => {
+  isSubmittingLoan.value = true;
+  borrowErrors.value = {};
+  try {
+    const payload = {
+      asset_id: Number(borrowForm.asset_id),
+      borrower_name: borrowForm.borrower_name,
+      borrower_nim: borrowForm.borrower_nim,
+      purpose: borrowForm.purpose,
+      due_at: borrowForm.due_at ? new Date(borrowForm.due_at).toISOString() : '',
+    };
+    const res = await apiClient.post('/asset-loans', payload);
+    const createdLoan = res.data.data;
+    loans.value.unshift(createdLoan);
+    const assetIdx = assets.value.findIndex((a) => a.id === createdLoan.asset_id);
+    if (assetIdx !== -1) {
+      assets.value[assetIdx] = { ...assets.value[assetIdx], status: 'dipinjam' };
+    }
+    showNotification(`${createdLoan.asset?.code || 'Aset'} dipinjam oleh ${createdLoan.borrower_name}.`, 'success');
+    closeBorrowModal();
+  } catch (err) {
+    if (err.response && err.response.status === 422) {
+      borrowErrors.value = err.response.data.errors || {};
+    } else {
+      borrowErrors.value = { general: 'Peminjaman gagal disimpan karena server tidak merespons.' };
+    }
+  } finally {
+    isSubmittingLoan.value = false;
+  }
+};
+
+const openReturnModal = async (loan) => {
+  returningLoan.value = loan;
+  returnNote.value = '';
+  returnErrors.value = {};
+  showReturnModal.value = true;
+  await nextTick();
+  returnFirstField.value?.focus();
+};
+
+const closeReturnModal = () => {
+  showReturnModal.value = false;
+  returningLoan.value = null;
+  returnNote.value = '';
+  returnErrors.value = {};
+};
+
+const submitReturn = async () => {
+  if (!returningLoan.value) return;
+  isSubmittingLoan.value = true;
+  returnErrors.value = {};
+  try {
+    const res = await apiClient.post(`/asset-loans/${returningLoan.value.id}/return`, {
+      return_note: returnNote.value.trim() || null,
+    });
+    const updatedLoan = res.data.data;
+    const loanIdx = loans.value.findIndex((l) => l.id === updatedLoan.id);
+    if (loanIdx !== -1) {
+      loans.value[loanIdx] = updatedLoan;
+    }
+    const assetIdx = assets.value.findIndex((a) => a.id === updatedLoan.asset_id);
+    if (assetIdx !== -1) {
+      assets.value[assetIdx] = { ...assets.value[assetIdx], status: 'tersedia' };
+    }
+    showNotification(`${updatedLoan.asset?.code || 'Aset'} sudah dikembalikan.`, 'success');
+    closeReturnModal();
+  } catch (err) {
+    if (err.response && err.response.status === 422) {
+      returnErrors.value = err.response.data.errors || {};
+    } else if (err.response && err.response.status === 404) {
+      returnErrors.value = { general: 'Catatan peminjaman tidak ditemukan di server.' };
+    } else {
+      returnErrors.value = { general: 'Pengembalian gagal diproses karena server tidak merespons.' };
+    }
+  } finally {
+    isSubmittingLoan.value = false;
+  }
+};
+
 const handleKeydown = (event) => {
-  if (event.key === 'Escape' && showModal.value) {
+  if (event.key !== 'Escape') return;
+  if (showBorrowModal.value) {
+    closeBorrowModal();
+  } else if (showReturnModal.value) {
+    closeReturnModal();
+  } else if (showModal.value) {
     closeModal();
   }
 };
@@ -547,6 +986,7 @@ onMounted(() => {
       currentUser.value = JSON.parse(user);
       isAuthenticated.value = true;
       fetchAssets();
+      fetchLoans();
     } catch (e) {
       localStorage.removeItem('auth_token');
       localStorage.removeItem('auth_user');
@@ -1012,6 +1452,107 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.action-accent {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.action-accent:hover:not(:disabled) {
+  color: var(--accent-hover);
+}
+
+.loans-section {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.section-head h2 {
+  font-size: var(--fs-section);
+  font-weight: 600;
+}
+
+.section-sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.cell-loan-asset,
+.cell-borrower,
+.cell-purpose,
+.cell-dates {
+  min-width: 140px;
+}
+
+.loan-code,
+.loan-asset-name,
+.cell-borrower .name,
+.cell-borrower .category,
+.cell-dates span,
+.return-note {
+  display: block;
+}
+
+.loan-code {
+  font-size: 13px;
+}
+
+.loan-asset-name,
+.due-text,
+.returned-at,
+.return-note {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.cell-borrower .name {
+  font-weight: 500;
+}
+
+.return-note {
+  margin-top: 2px;
+}
+
+.field-full {
+  grid-column: 1 / -1;
+}
+
+.rule-note {
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 10px 12px;
+}
+
+.dialog-compact {
+  max-width: 480px;
+}
+
+.return-summary {
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.return-meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+
 /* Dialog */
 .backdrop {
   position: fixed;
@@ -1079,8 +1620,13 @@ onBeforeUnmount(() => {
     border-top: 1px solid var(--border);
   }
 
-  .asset-table th:nth-child(3),
-  .asset-table td:nth-child(3) {
+  .asset-table:not(.loan-table) th:nth-child(3),
+  .asset-table:not(.loan-table) td:nth-child(3) {
+    display: none;
+  }
+
+  .loan-table th:nth-child(3),
+  .loan-table td:nth-child(3) {
     display: none;
   }
 }
@@ -1168,8 +1714,47 @@ onBeforeUnmount(() => {
     border: none;
   }
 
-  .asset-table td:nth-child(3) {
+  .asset-table:not(.loan-table) td:nth-child(3) {
     display: none;
+  }
+
+  .loan-table tr {
+    grid-template-columns: 1fr auto;
+  }
+
+  .cell-loan-asset {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .loan-table .cell-status {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .cell-borrower {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .cell-dates {
+    grid-column: 1;
+    grid-row: 3;
+  }
+
+  .loan-table .cell-actions {
+    grid-column: 2;
+    grid-row: 3;
+    align-self: center;
+  }
+
+  .section-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .section-head .btn {
+    height: 44px;
   }
 
   .cell-code {

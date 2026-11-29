@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Asset;
+use App\Models\AssetLoan;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -11,7 +12,7 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        User::firstOrCreate(
+        $admin = User::firstOrCreate(
             ['email' => 'admin@ugm.ac.id'],
             [
                 'name' => 'Administrator Lab TRPL',
@@ -64,6 +65,25 @@ class DatabaseSeeder extends Seeder
 
         foreach ($assets as $asset) {
             Asset::firstOrCreate(['code' => $asset['code']], $asset);
+        }
+
+        $borrowedAsset = Asset::where('code', 'AST-LAB-002')->first();
+        if ($borrowedAsset && $borrowedAsset->status === 'dipinjam') {
+            $hasActiveLoan = AssetLoan::where('asset_id', $borrowedAsset->id)
+                ->whereNull('returned_at')
+                ->exists();
+
+            if (! $hasActiveLoan) {
+                AssetLoan::create([
+                    'asset_id' => $borrowedAsset->id,
+                    'recorded_by_user_id' => $admin->id,
+                    'borrower_name' => 'Nadia Kusuma',
+                    'borrower_nim' => '23/514201/SV/22310',
+                    'purpose' => 'Pengembangan proyek akhir mata kuliah KEPL',
+                    'borrowed_at' => now()->subDay(),
+                    'due_at' => now()->addDays(5),
+                ]);
+            }
         }
     }
 }
